@@ -1,0 +1,32 @@
+# Local runtime data, databases, logs
+data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+
+# Large model weights & build archives (downloaded or staged during build)
+models/
+dist/
+*.gguf
+*.downloading
+*.parts.json
+*.dmg
+*.app/
+*.exe
+*.msi
+*.zip
+
+# Third-party engine checkout (cloned automatically in CI; our patches live in patches/)
+engines/
+
+# Tauri / Node / Rust build outputs & staged resources
+desktop/node_modules/
+desktop/win-deps/
+desktop/src-tauri/target/
+desktop/src-tauri/resources/
+desktop/src-tauri/gen/

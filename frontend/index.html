@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI4Edu · 高中数学离线讲批练助手</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <!-- KaTeX: attach onerror BEFORE setting href/src so 404 reliably falls back to CDN -->
+  <script>
+    (function () {
+      var cdnBase = "https://cdn.jsdelivr.net/npm/katex@0.16.22/dist";
+      var loadedCss = false;
+      var loadedJs = false;
+
+      function notifyIfReady() {
+        if (loadedCss && loadedJs && window.katex) {
+          window.dispatchEvent(new Event("katex-ready"));
+        }
+      }
+
+      function loadCss(href, fallbackHref) {
+        var link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.onload = function () {
+          loadedCss = true;
+          notifyIfReady();
+        };
+        link.onerror = function () {
+          if (fallbackHref) {
+            link.remove();
+            loadCss(fallbackHref, null);
+          }
+        };
+        link.href = href;
+        document.head.appendChild(link);
+      }
+
+      function loadJs(src, fallbackSrc) {
+        var s = document.createElement("script");
+        s.onload = function () {
+          loadedJs = true;
+          notifyIfReady();
+        };
+        s.onerror = function () {
+          if (fallbackSrc) {
+            s.remove();
+            loadJs(fallbackSrc, null);
+          }
+        };
+        s.src = src;
+        document.head.appendChild(s);
+      }
+
+      loadCss("/vendor/katex/katex.min.css", cdnBase + "/katex.min.css");
+      loadJs("/vendor/katex/katex.min.js", cdnBase + "/katex.min.js");
+
+      // Offline MathLive (Mathematica-style 2D visual math input, shares local KaTeX fonts)
+      var mlCdn = "https://cdn.jsdelivr.net/npm/mathlive@0.101.0/dist";
+      function loadMlCss(href, fallbackHref) {
+        var link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.onerror = function () {
+          if (fallbackHref) {
+            link.remove();
+            loadMlCss(fallbackHref, null);
+          }
+        };
+        link.href = href;
+        document.head.appendChild(link);
+      }
+      function loadMlJs(src, fallbackSrc) {
+        var s = document.createElement("script");
+        s.onload = function () {
+          try {
+            if (window.MathfieldElement) {
+              window.MathfieldElement.fontsDirectory = "/vendor/katex/fonts";
+              window.MathfieldElement.soundsDirectory = null;
+            }
+          } catch (e) {}
+          window.dispatchEvent(new Event("mathlive-ready"));
+        };
+        s.onerror = function () {
+          if (fallbackSrc) {
+            s.remove();
+            loadMlJs(fallbackSrc, null);
+          }
+        };
+        s.src = src;
+        document.head.appendChild(s);
+      }
+      loadMlCss("/vendor/mathlive/mathlive-fonts.css", mlCdn + "/mathlive-fonts.css");
+      loadMlCss("/vendor/mathlive/mathlive-static.css", mlCdn + "/mathlive-static.css");
+      loadMlJs("/vendor/mathlive/mathlive.min.js", mlCdn + "/mathlive.min.js");
+    })();
+  </script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Left Collapsible Sidebar (Claude style) -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <div class="brand-mark">Σ</div>
+          <div>
+            <div class="brand-name">AI4Edu</div>
+            <div class="brand-sub">高中离线讲批练</div>
+          </div>
+        </div>
+        <button id="btn-collapse-sidebar" class="icon-btn" title="折叠侧边栏">☰</button>
+      </div>
+
+      <button id="btn-new-session" class="new-chat-btn">
+        <span class="plus-icon">+</span>
+        <span>新建题目练习</span>
+      </button>
+
+      <!-- 4 Core Modes -->
+      <nav class="mode-nav" aria-label="核心模式">
+        <button class="mode-item active" data-mode="study">
+          <span class="mode-icon">◐</span>
+          <div class="mode-meta">
+            <span class="mode-title">学习模式</span>
+            <span class="mode-desc">讲 · 批 · 练 引导闭环</span>
+          </div>
+        </button>
+        <button class="mode-item" data-mode="solve">
+          <span class="mode-icon">✦</span>
+          <div class="mode-meta">
+            <span class="mode-title">解答模式</span>
+            <span class="mode-desc">直接给出规范详解</span>
+          </div>
+        </button>
+        <button class="mode-item" data-mode="bank">
+          <span class="mode-icon">▤</span>
+          <div class="mode-meta">
+            <span class="mode-title">题库模式</span>
+            <span class="mode-desc">自标注与高频错题本</span>
+          </div>
+        </button>
+        <button class="mode-item" data-mode="paper">
+          <span class="mode-icon">⎙</span>
+          <div class="mode-meta">
+            <span class="mode-title">一键出卷</span>
+            <span class="mode-desc">智能组卷与高清打印</span>
+          </div>
+        </button>
+      </nav>
+
+      <div class="sidebar-section-label">最近练习记录</div>
+      <div id="session-list" class="session-list"></div>
+
+      <div class="sidebar-footer">
+        <button id="btn-open-settings" class="sidebar-footer-btn">
+          <span>⚙</span>
+          <span>模型引擎与设置</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-area">
+      <!-- Top Bar with Stepper & LES 1.0 Switch -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-expand-sidebar" class="icon-btn hidden" title="展开侧边栏">☰</button>
+          <div id="topbar-title" class="topbar-title">学习模式</div>
+          <div id="study-stepper" class="stepper hidden">
+            <span class="step-pill" data-step="confirm">1 识题确认</span>
+            <span class="step-arrow">›</span>
+            <span class="step-pill" data-step="hint">2 思路提示</span>
+            <span class="step-arrow">›</span>
+            <span class="step-pill" data-step="grade">3 作答批改</span>
+            <span class="step-arrow">›</span>
+            <span class="step-pill" data-step="practice">4 巩固练习</span>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <!-- LES 1.0 Toggle -->
+          <label class="les-toggle" title="切换 MiniCPM5 的 LES 1.0 流式专家预取（约 3GB 低运存）与全驻内存高速模式">
+            <input type="checkbox" id="toggle-les" />
+            <span class="les-slider"></span>
+            <span class="les-label">LES 1.0</span>
+          </label>
+
+          <!-- Live Engine Telemetry Pill -->
+          <div id="engine-pill" class="engine-pill" title="点击管理本地推理引擎">
+            <span id="engine-dot" class="status-dot stopped"></span>
+            <span id="engine-label">演示引擎</span>
+            <span id="engine-metrics" class="engine-metrics"></span>
+          </div>
+
+          <button id="btn-engine-action" class="btn-secondary-sm">启动本地模型</button>
+        </div>
+      </header>
+
+      <!-- Content Mount -->
+      <main id="workspace-root" class="workspace-root"></main>
+    </div>
+  </div>
+
+  <!-- Settings & Engine Modal -->
+  <div id="modal-settings" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>本地模型引擎与 LES 1.0 设置</h3>
+        <button class="icon-btn" data-close-modal="modal-settings">✕</button>
+      </div>
+      <div class="modal-body" id="settings-modal-body"></div>
+      <div class="modal-footer">
+        <button class="btn-ghost" data-close-modal="modal-settings">关闭</button>
+        <button id="btn-save-settings" class="btn-primary">保存配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Question Modal -->
+  <div id="modal-add-question" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3>录入 / 拍照导入题目到离线题库</h3>
+        <button class="icon-btn" data-close-modal="modal-add-question">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label>拍照 / 拖入题目图片（调用本地 Xiaomi-OCR-0 识别）</label>
+          <div class="ocr-upload-row">
+            <input type="file" id="add-q-file" accept="image/*" />
+            <span id="add-q-ocr-status" class="muted-text">支持 PNG / JPG，离线转 Markdown + LaTeX</span>
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>题目标题</label>
+            <input id="add-q-title" type="text" placeholder="例如：含参导数恒成立求参" />
+          </div>
+          <div class="form-row">
+            <label>所属章节</label>
+            <select id="add-q-chapter">
+              <option value="函数与导数">函数与导数</option>
+              <option value="数列">数列</option>
+              <option value="三角函数与解三角形">三角函数与解三角形</option>
+              <option value="平面向量与不等式">平面向量与不等式</option>
+              <option value="解析几何">解析几何</option>
+              <option value="概率与统计">概率与统计</option>
+              <option value="立体几何与复数">立体几何与复数</option>
+              <option value="综合练习">综合练习</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <label>题干内容（支持可视化符号输入与手写公式）</label>
+            <div style="display:flex;gap:6px;">
+              <button type="button" id="btn-addq-math" class="math-trigger-chip">∑ 插入公式</button>
+              <button type="button" id="btn-addq-draw" class="math-trigger-chip">✏️ 手写公式</button>
+            </div>
+          </div>
+          <textarea id="add-q-content" rows="5" placeholder="输入或通过上方 OCR 自动识别题干，也可点右上角「∑ 插入公式」或按 Cmd/Ctrl+M..."></textarea>
+          <div id="add-q-content-preview" class="live-math-preview hidden"></div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>考点标签（用逗号分隔）</label>
+            <input id="add-q-kp" type="text" placeholder="导数, 切线方程, 恒成立" />
+          </div>
+          <div class="form-row">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <label>参考答案（可选）</label>
+              <button type="button" id="btn-addq-ans-math" class="math-trigger-chip">∑ 公式</button>
+            </div>
+            <input id="add-q-answer" type="text" placeholder="例如：a ≤ 1 或点右侧插入公式" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label>归入题库合集（可多选）</label>
+          <div id="add-q-collections" class="col-check-grid"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-ghost" data-close-modal="modal-add-question">取消</button>
+        <button id="btn-submit-question" class="btn-primary">保存到本地题库</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Custom Collection Modal -->
+  <div id="modal-add-collection" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>新建自定义题库合集</h3>
+        <button class="icon-btn" data-close-modal="modal-add-collection">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label>合集名称</label>
+          <input id="add-col-name" type="text" placeholder="例如：导数压轴合集 / 期中错题集 / 数列错位相减" />
+        </div>
+        <div class="form-row">
+          <label>合集简介（可选）</label>
+          <input id="add-col-desc" type="text" placeholder="记录这个合集的训练目标或来源..." />
+        </div>
+        <div class="form-row">
+          <label>标签颜色</label>
+          <div id="col-color-picker" class="color-swatches">
+            <button type="button" class="swatch active" data-color="#D97757" style="background:#D97757"></button>
+            <button type="button" class="swatch" data-color="#2F7D57" style="background:#2F7D57"></button>
+            <button type="button" class="swatch" data-color="#3B6EA5" style="background:#3B6EA5"></button>
+            <button type="button" class="swatch" data-color="#8C569C" style="background:#8C569C"></button>
+            <button type="button" class="swatch" data-color="#C1433A" style="background:#C1433A"></button>
+            <button type="button" class="swatch" data-color="#B76E1C" style="background:#B76E1C"></button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-ghost" data-close-modal="modal-add-collection">取消</button>
+        <button id="btn-submit-collection" class="btn-primary">创建合集</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Assign Question to Collections Modal -->
+  <div id="modal-assign-collections" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="assign-col-title">归入题库合集</h3>
+        <button class="icon-btn" data-close-modal="modal-assign-collections">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="assign-col-list" class="col-check-grid"></div>
+        <div style="display:flex;gap:8px;margin-top:6px;">
+          <input id="quick-new-col-name" type="text" style="flex:1;padding:7px 10px;border-radius:8px;border:1px solid var(--border-strong);font-size:13px;" placeholder="想新建合集？直接输入名称回车或点右侧创建..." />
+          <button id="btn-quick-new-col" class="btn-secondary-sm">+ 新建并勾选</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-ghost" data-close-modal="modal-assign-collections">取消</button>
+        <button id="btn-save-assign-cols" class="btn-primary">保存归属</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mathematica-style 2D Math Input & Handwriting OCR Studio -->
+  <div id="math-studio-backdrop" class="math-studio-backdrop hidden">
+    <div class="math-studio-card" role="dialog" aria-label="可视化公式与手写输入">
+      <div class="math-studio-header">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h3 id="ms-studio-title">可视化公式与手写输入</h3>
+          <div class="ms-mode-tabs">
+            <button type="button" id="ms-tab-visual" class="ms-tab-btn active">∑ 2D 公式面板</button>
+            <button type="button" id="ms-tab-draw" class="ms-tab-btn">✏️ 手写画板 (本地 OCR)</button>
+          </div>
+        </div>
+        <button type="button" id="btn-close-math-studio" class="icon-btn" title="关闭">✕</button>
+      </div>
+
+      <!-- Pane 1: Visual 2D MathLive + Mathematica Palette -->
+      <div id="ms-pane-visual" class="math-studio-body">
+        <div class="ms-editor-stage">
+          <div id="ms-esc-indicator" class="ms-esc-indicator hidden"></div>
+          <math-field id="ms-mathfield" class="ms-mathfield" placeholder="直接打字（如 x^2, a/b, sqrt）或点击下方符号模板，按 Tab 跳格子..."></math-field>
+          <div id="ms-fallback-preview" class="ms-fallback-preview hidden"></div>
+        </div>
+
+        <div class="ms-shortcut-bar">
+          <span><strong>快捷键：</strong> <code>/</code> 分式 · <code>^</code> 上标 · <code>_</code> 下标 · <code>Ctrl+2</code> 根号 · <code>Esc</code>+<code>a/pi/inf/&lt;=</code>+<code>Esc</code> 速记 · <code>Tab</code> 跳格</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" id="btn-ms-vkbd" class="btn-ghost" style="font-size:11.5px;padding:3px 7px;">⌨ 软键盘</button>
+            <button type="button" id="btn-ms-toggle-source" class="btn-ghost" style="font-size:11.5px;padding:3px 7px;">LaTeX 源码</button>
+            <button type="button" id="btn-ms-clear-formula" class="btn-ghost" style="font-size:11.5px;padding:3px 7px;">清空</button>
+          </div>
+        </div>
+
+        <div id="ms-source-wrap" class="ms-source-wrap hidden">
+          <input id="ms-source-input" type="text" placeholder="高级模式：双向同步 LaTeX 源码..." />
+        </div>
+
+        <div class="ms-palette-box">
+          <div id="ms-cat-tabs" class="ms-cat-tabs"></div>
+          <div id="ms-palette-grid" class="ms-palette-grid"></div>
+        </div>
+
+        <div class="math-studio-footer">
+          <div class="ms-inline-switch">
+            <button type="button" id="ms-mode-inline" class="ms-seg-pill active">行内公式</button>
+            <button type="button" id="ms-mode-display" class="ms-seg-pill">独占一行（居中）</button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" id="btn-ms-commit" class="btn-primary">插入到输入框 (Enter)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pane 2: Handwriting Canvas -> Local Xiaomi-OCR-0 -->
+      <div id="ms-pane-draw" class="math-studio-body hidden">
+        <div class="ms-draw-toolbar">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="muted-text" style="font-weight:600;">笔粗：</span>
+            <button type="button" class="ms-seg-pill" data-ms-pen="2.2">细</button>
+            <button type="button" class="ms-seg-pill active" data-ms-pen="3.4">中</button>
+            <button type="button" class="ms-seg-pill" data-ms-pen="5.2">粗</button>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button type="button" id="btn-ms-draw-undo" class="btn-secondary-sm">↶ 撤销一笔</button>
+            <button type="button" id="btn-ms-draw-clear" class="btn-secondary-sm">🗑 清空画板</button>
+          </div>
+        </div>
+
+        <div class="ms-canvas-wrap">
+          <canvas id="ms-draw-canvas" class="ms-draw-canvas"></canvas>
+          <div id="ms-draw-empty-hint" class="ms-draw-empty-hint">在此手写数学公式或推导步骤（支持鼠标、触控板与手写笔）</div>
+        </div>
+
+        <div id="ms-draw-status" class="muted-text">支持鼠标、触控板与手写笔，识别完全离线运行（Xiaomi-OCR-0）</div>
+
+        <div class="math-studio-footer">
+          <span class="muted-text">识别后可自动送入 2D 公式框继续微调</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btn-ms-ocr-direct" class="btn-secondary-sm" style="padding:7px 12px;">识别并直接插入文本</button>
+            <button type="button" id="btn-ms-ocr-visual" class="btn-primary">⚡ 识别并送入 2D 公式框</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,139 @@
+name: Build Windows Installer (.exe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: "Inference backend (vulkan = Intel/AMD/NVIDIA GPU + CPU fallback)"
+        required: true
+        default: "vulkan"
+        type: choice
+        options:
+          - vulkan
+          - cpu
+      release_tag:
+        description: "GitHub Release tag to attach the .exe installer"
+        required: false
+        default: "v0.1.0-win"
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout Ai4edu-math
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Rust (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo & CMake
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            desktop/src-tauri/target/
+          key: win-cargo-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            win-cargo-
+
+      - name: Setup Vulkan SDK (Intel/AMD/NVIDIA GPU acceleration)
+        if: ${{ (inputs.backend || 'vulkan') == 'vulkan' }}
+        uses: humbletim/setup-vulkan-sdk@v1.3.0
+        continue-on-error: true
+        with:
+          vulkan-version: "1.3.296.0"
+          vulkan-components: "com.lunarg.vulkan.core"
+          vulkan-use-cache: true
+
+      - name: Clone llama.cpp-omni & apply llama-server patch
+        run: |
+          New-Item -ItemType Directory -Force -Path "engines" | Out-Null
+          git clone https://github.com/tc-mb/llama.cpp-omni.git engines/llama.cpp-omni
+          Push-Location engines/llama.cpp-omni
+          git checkout 76819dd4b11132bc73cb0a5c0855571a6ea3999f
+          Pop-Location
+          Copy-Item -Force "patches/llama-server/llama-server-main.cpp" "engines/llama.cpp-omni/tools/server/llama-server-main.cpp"
+          Get-Content "patches/llama-server/CMakeLists.txt.append" -Raw | Add-Content -Path "engines/llama.cpp-omni/tools/server/CMakeLists.txt" -Encoding UTF8
+
+      - name: Download Xiaomi-OCR-0 weights (~990 MB)
+        run: |
+          $dir = "models\xiaomi-ocr-0"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $base = "https://huggingface.co/richardyoung/Xiaomi-OCR-0-GGUF/resolve/main"
+          & curl.exe -fL --retry 5 --retry-delay 3 "$base/Xiaomi-OCR-0-Q8_0.gguf" -o "$dir\Xiaomi-OCR-0-Q8_0.gguf"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download Xiaomi-OCR-0-Q8_0.gguf" }
+          & curl.exe -fL --retry 5 --retry-delay 3 "$base/mmproj-Xiaomi-OCR-0-F16.gguf" -o "$dir\mmproj-Xiaomi-OCR-0-F16.gguf"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download mmproj-Xiaomi-OCR-0-F16.gguf" }
+
+          # Verify GGUF magic headers (read only first 4 bytes)
+          foreach ($f in @("$dir\Xiaomi-OCR-0-Q8_0.gguf", "$dir\mmproj-Xiaomi-OCR-0-F16.gguf")) {
+            $fs = [System.IO.File]::OpenRead($f)
+            $buf = New-Object byte[] 4
+            [void]$fs.Read($buf, 0, 4)
+            $fs.Close()
+            $magic = [System.Text.Encoding]::ASCII.GetString($buf)
+            if ($magic -ne "GGUF") { throw "Invalid GGUF magic '$magic' in $f" }
+            $mb = [Math]::Round((Get-Item $f).Length / 1MB, 1)
+            Write-Host "Verified $f ($mb MB, magic=$magic)"
+          }
+
+      - name: Download Windows Embeddable Python 3.12 (~11 MB)
+        run: |
+          New-Item -ItemType Directory -Force -Path "desktop\win-deps" | Out-Null
+          & curl.exe -fL --retry 5 "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip" -o "desktop\win-deps\python-3.12.8-embed-amd64.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download embeddable Python" }
+
+      - name: Build Windows Standard Edition (.exe via Tauri v2 NSIS)
+        env:
+          CI: "true"
+        run: |
+          $reqBackend = "${{ inputs.backend || 'vulkan' }}"
+          if ($reqBackend -eq "vulkan" -and (-not $env:VULKAN_SDK -or -not (Test-Path $env:VULKAN_SDK))) {
+            Write-Warning "VULKAN_SDK not found after setup; falling back to universal AVX2 CPU backend."
+            $reqBackend = "cpu"
+          }
+          Write-Host "Running build_windows.ps1 with -Backend $reqBackend"
+          & .\scripts\build_windows.ps1 -Backend $reqBackend
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI4Edu-Windows-x64-Setup
+          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "${{ inputs.release_tag || 'v0.1.0-win' }}" }
+          $exe = Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No NSIS .exe found to release." }
+          $notes = "AI4Edu Windows x64 标准版（~900 MB）：内置 Xiaomi-OCR-0 离线识题与绿色 Python 3.12；安装后首次打开在界面内通过魔搭国内直连一键下载 MiniCPM5-15B-LCO 即可完整离线使用。"
+
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe.FullName --clobber
+          } else {
+            gh release create $tag $exe.FullName --title "AI4Edu $tag (Windows x64)" --notes $notes
+          }
