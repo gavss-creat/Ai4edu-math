@@ -85,8 +85,7 @@ jobs:
           Push-Location engines/llama.cpp-omni
           git checkout 76819dd4b11132bc73cb0a5c0855571a6ea3999f
           Pop-Location
-          Copy-Item -Force "patches/llama-server/llama-server-main.cpp" "engines/llama.cpp-omni/tools/server/llama-server-main.cpp"
-          Get-Content "patches/llama-server/CMakeLists.txt.append" -Raw | Add-Content -Path "engines/llama.cpp-omni/tools/server/CMakeLists.txt" -Encoding UTF8
+          & .\patches\llama-server\apply_patches.ps1 -EngineDir "engines\llama.cpp-omni"
 
       - name: Download Xiaomi-OCR-0 weights (~990 MB)
         run: |

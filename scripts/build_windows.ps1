@@ -85,6 +85,10 @@ if (-not (Test-Path $OcrModel) -or -not (Test-Path $OcrMmproj)) {
 Write-Host "    离线 KaTeX / MathLive / Xiaomi-OCR-0 校验通过。" -ForegroundColor Green
 
 Write-Step "[3/6] 编译 Windows 版 llama-server.exe (含 LES 1.0 + 多模态支持)..."
+$PatchScript = Join-Path $RootDir "patches\llama-server\apply_patches.ps1"
+if (Test-Path $PatchScript) {
+    & $PatchScript -EngineDir $EngineSrc
+}
 $ResolvedBackend = $Backend
 if ($ResolvedBackend -eq "auto") {
     if ($env:VULKAN_SDK -and (Test-Path $env:VULKAN_SDK)) {
