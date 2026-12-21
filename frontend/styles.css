@@ -2686,7 +2686,401 @@ body[data-math-font="sans"] .math-display {
 }
 
 @media print {
-  .math-studio-backdrop {
+  .math-studio-backdrop,
+  .bank-tree-dock {
     display: none !important;
+  }
+}
+
+/* ==================== Workspace Body + Collapsible Right Question-Bank Tree Dock ==================== */
+.workspace-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.workspace-body > .workspace-root {
+  flex: 1;
+  min-width: 0;
+}
+
+.bank-tree-dock {
+  width: 266px;
+  flex-shrink: 0;
+  background: #F4F2EA;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  transition: width 0.18s ease;
+}
+
+.bank-tree-dock.collapsed {
+  width: 38px;
+  cursor: pointer;
+  background: #F0EEE6;
+}
+
+.bank-tree-dock.collapsed:hover {
+  background: #E9E6DC;
+}
+
+.tree-dock-rail {
+  width: 38px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 0;
+  gap: 10px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.tree-rail-chevron {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.tree-rail-icon {
+  font-size: 14px;
+  color: var(--accent);
+}
+
+.tree-rail-label {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.14em;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.tree-dock-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 266px;
+}
+
+.tree-dock-header {
+  padding: 10px 10px 8px 12px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tree-dock-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.tree-dock-search-wrap {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.tree-dock-search {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.tree-dock-search:focus {
+  border-color: var(--accent);
+}
+
+.tree-dock-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 8px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tree-group-caption {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 6px 6px 3px;
+  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tree-folder {
+  display: flex;
+  flex-direction: column;
+}
+
+.tree-folder-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 7px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+
+.tree-folder-head:hover {
+  background: rgba(31, 30, 29, 0.055);
+}
+
+.tree-chevron {
+  font-size: 10px;
+  color: var(--text-muted);
+  width: 12px;
+  text-align: center;
+  flex-shrink: 0;
+  transition: transform 0.14s ease;
+}
+
+.tree-chevron.open {
+  transform: rotate(90deg);
+}
+
+.tree-folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-custom-badge {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.tree-folder-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  background: rgba(31, 30, 29, 0.06);
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.tree-children {
+  margin-left: 11px;
+  padding-left: 9px;
+  border-left: 1.5px solid rgba(31, 30, 29, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+  margin-bottom: 5px;
+}
+
+.tree-q-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 8px;
+  padding: 6px 8px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: all 0.12s ease;
+  font-family: var(--font-sans);
+}
+
+.tree-q-item:hover {
+  background: var(--bg-surface);
+  border-color: var(--border);
+}
+
+.tree-q-item.active {
+  background: var(--accent-soft);
+  border-color: rgba(217, 119, 87, 0.45);
+}
+
+.tree-q-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.tree-q-idx {
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.tree-q-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #C9C3B6;
+  flex-shrink: 0;
+}
+
+.tree-q-dot.mastered {
+  background: var(--green);
+}
+
+.tree-q-dot.wrong {
+  background: var(--red);
+}
+
+.tree-q-snippet {
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+/* ==================== Whole Exam Paper Import Modal ==================== */
+.modal-card.modal-xl {
+  max-width: 840px;
+}
+
+.imp-upload-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-strong);
+}
+
+.imp-preview-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.imp-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.imp-parsed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-height: 330px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.imp-q-card {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.imp-q-card.unchecked {
+  opacity: 0.52;
+}
+
+.imp-q-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.imp-q-title-in {
+  flex: 1;
+  min-width: 160px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.imp-q-chap-sel {
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-size: 12px;
+}
+
+.imp-q-preview {
+  font-size: 13px;
+  line-height: 1.6;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 10px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.imp-q-edit-area {
+  width: 100%;
+  min-height: 78px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+@media (max-width: 1120px) {
+  .bank-tree-dock:not(.collapsed) {
+    width: 224px;
+  }
+  .tree-dock-inner {
+    width: 224px;
   }
 }

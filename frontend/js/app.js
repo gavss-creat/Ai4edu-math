@@ -55,6 +55,18 @@ const state = {
   },
   assigningQuestionId: null,
   selectedColColor: "#D97757",
+  treeDock: {
+    collapsed: localStorage.getItem("ai4edu_tree_dock_collapsed") === "1",
+    data: null,
+    openFolders: new Set(),
+    search: "",
+    autoOpenedOnce: false,
+  },
+  importPaper: {
+    color: "#D97757",
+    parsed: [],
+    ocrBusy: false,
+  },
   engine: null,
   download: null,
   settings: {},
@@ -230,11 +242,30 @@ async function loadBank() {
   if (state.bank.chapter) params.set("chapter", state.bank.chapter);
   if (state.bank.collectionId) params.set("collection_id", String(state.bank.collectionId));
   if (state.bank.query) params.set("q", state.bank.query);
-  const data = await apiJson(`/api/bank/questions?${params.toString()}`);
+  const [data, treeRes] = await Promise.all([
+    apiJson(`/api/bank/questions?${params.toString()}`),
+    apiJson("/api/bank/tree").catch(() => null),
+  ]);
   state.bank.questions = data.questions || [];
   state.bank.chapters = data.chapters || [];
   state.bank.collections = data.collections || [];
   state.bank.stats = data.stats || state.bank.stats;
+  if (treeRes?.tree) {
+    state.treeDock.data = treeRes.tree;
+    if (!state.treeDock.autoOpenedOnce && treeRes.tree.collections?.length) {
+      state.treeDock.openFolders.add(`col:${treeRes.tree.collections[0].id}`);
+      state.treeDock.autoOpenedOnce = true;
+    }
+    renderTreeDock();
+  }
+}
+
+async function loadBankTree() {
+  const res = await apiJson("/api/bank/tree").catch(() => null);
+  if (res?.tree) {
+    state.treeDock.data = res.tree;
+    renderTreeDock();
+  }
 }
 
 function renderSidebarSessions() {
@@ -323,6 +354,7 @@ function updateModeNav() {
 
 function renderWorkspace() {
   updateModeNav();
+  renderTreeDock();
   const root = $("#workspace-root");
   if (state.mode === "bank") {
     renderBankMode(root);
@@ -409,6 +441,7 @@ function renderLanding(root) {
             </label>
             <button type="button" id="btn-landing-math" class="math-trigger-chip" title="2D 可视化公式面板 (Cmd/Ctrl+M)">∑ 公式输入</button>
             <button type="button" id="btn-landing-draw" class="math-trigger-chip" title="手写公式画板（本地 Xiaomi-OCR-0）">✏️ 手写公式</button>
+            <button type="button" id="btn-landing-import-paper" class="math-trigger-chip" title="批量导入一整张试卷并生成右侧题库目录">📄 整卷导入</button>
           </div>
           <div style="display:flex;gap:8px;align-items:center;">
             <button id="btn-start-session" class="btn-primary">
@@ -448,6 +481,7 @@ function renderLanding(root) {
   $("#btn-landing-draw")?.addEventListener("click", () => {
     openMathStudio(ta, { initialTab: "draw", onAfterInsert: (v) => { state.draftQuestionText = v; } });
   });
+  $("#btn-landing-import-paper")?.addEventListener("click", openImportPaperModal);
   $("#banner-open-dl")?.addEventListener("click", openSettingsModal);
   syncDownloadWidgets();
 
@@ -1294,6 +1328,7 @@ function renderBankMode(root) {
           </div>
         </div>
         <div class="bank-header-actions">
+          <button id="btn-open-import-paper" class="btn-secondary-sm" title="整卷导入（支持多图 OCR / Word .docx / 粘贴文本智能拆题）">📄 整卷导入</button>
           <button id="btn-bank-to-paper" class="btn-secondary-sm" title="将当前筛选出的题目直接排版出卷">⎙ 当前筛选一键出卷 (${b.questions.length})</button>
           <button id="btn-open-add-q" class="btn-primary">+ 录入 / 拍照导入新题</button>
         </div>
@@ -1414,6 +1449,8 @@ function renderBankMode(root) {
     renderAddQuestionCollectionChecks();
     $("#modal-add-question").classList.remove("hidden");
   });
+
+  $("#btn-open-import-paper")?.addEventListener("click", openImportPaperModal);
 
   $("#btn-bank-to-paper")?.addEventListener("click", () => {
     if (!b.questions.length) {
@@ -2670,6 +2707,504 @@ function initGlobalListeners() {
     await loadBank();
     renderWorkspace();
     showToast("已更新题目的合集归属");
+  });
+
+  initTreeDockAndImportListeners();
+}
+
+/* ==================== Collapsible Right-Side Tree Dock (Study & Solve) ==================== */
+
+function setTreeDockCollapsed(collapsed) {
+  state.treeDock.collapsed = Boolean(collapsed);
+  try {
+    localStorage.setItem("ai4edu_tree_dock_collapsed", state.treeDock.collapsed ? "1" : "0");
+  } catch {
+    // ignore storage errors
+  }
+  renderTreeDock();
+}
+
+function renderTreeDock() {
+  const dock = $("#bank-tree-dock");
+  if (!dock) return;
+
+  const visible = state.mode === "study" || state.mode === "solve";
+  dock.classList.toggle("hidden", !visible);
+  if (!visible) return;
+
+  const isCollapsed = state.treeDock.collapsed;
+  dock.classList.toggle("collapsed", isCollapsed);
+  $("#tree-dock-rail")?.classList.toggle("hidden", !isCollapsed);
+  $("#tree-dock-inner")?.classList.toggle("hidden", isCollapsed);
+  if (isCollapsed) return;
+
+  const listEl = $("#tree-dock-list");
+  if (!listEl) return;
+  const tree = state.treeDock.data;
+  if (!tree) {
+    listEl.innerHTML = `<div class="muted-text" style="padding:12px 6px;">正在加载题库目录...</div>`;
+    return;
+  }
+
+  const query = (state.treeDock.search || "").trim().toLowerCase();
+  const activeQid = state.activeSession?.question_id || null;
+
+  const renderFolder = ({ key, name, color, count, questions, isCustom = false }) => {
+    const filteredQs = query
+      ? (questions || []).filter(
+          (q) =>
+            (q.snippet || "").toLowerCase().includes(query) ||
+            (q.title || "").toLowerCase().includes(query) ||
+            (q.chapter || "").toLowerCase().includes(query) ||
+            name.toLowerCase().includes(query)
+        )
+      : questions || [];
+
+    if (query && !filteredQs.length && !name.toLowerCase().includes(query)) {
+      return "";
+    }
+
+    const isOpen = query ? true : state.treeDock.openFolders.has(key);
+    const itemsHtml = isOpen
+      ? `<div class="tree-children">
+          ${
+            filteredQs.length
+              ? filteredQs
+                  .map((q, idx) => {
+                    const dotCls =
+                      q.mastery === "mastered" ? "mastered" : q.mistake_count > 0 || q.mastery === "wrong" ? "wrong" : "";
+                    const isActive = activeQid === q.id;
+                    return `
+                      <button type="button" class="tree-q-item ${isActive ? "active" : ""}" data-tree-qid="${q.id}" title="${escapeHtml(q.title)}&#10;点击在当前「${state.mode === "solve" ? "解答模式" : "学习模式"}」打开">
+                        <div class="tree-q-top">
+                          <span class="tree-q-dot ${dotCls}"></span>
+                          <span class="tree-q-idx">${idx + 1}.</span>
+                          <span>${escapeHtml(q.chapter)}</span>
+                          ${q.mistake_count > 0 ? `<span style="color:var(--red);margin-left:auto;">错${q.mistake_count}</span>` : ""}
+                        </div>
+                        <div class="tree-q-snippet">${escapeHtml(q.snippet || q.title)}</div>
+                      </button>
+                    `;
+                  })
+                  .join("")
+              : `<div class="muted-text" style="padding:4px 6px;font-size:11.5px;">该目录暂无题目</div>`
+          }
+        </div>`
+      : "";
+
+    return `
+      <div class="tree-folder">
+        <button type="button" class="tree-folder-head" data-tree-folder="${escapeHtml(key)}">
+          <span class="tree-chevron ${isOpen ? "open" : ""}">▸</span>
+          <span class="col-dot" style="background:${escapeHtml(color || "#D97757")}"></span>
+          <span class="tree-folder-name">${escapeHtml(name)}</span>
+          ${isCustom ? `<span class="tree-custom-badge">自定义</span>` : ""}
+          <span class="tree-folder-count">${query ? filteredQs.length : count}</span>
+        </button>
+        ${itemsHtml}
+      </div>
+    `;
+  };
+
+  const colsHtml = (tree.collections || [])
+    .map((c) =>
+      renderFolder({
+        key: `col:${c.id}`,
+        name: c.name,
+        color: c.color,
+        count: c.count,
+        questions: c.questions,
+        isCustom: !c.is_system,
+      })
+    )
+    .filter(Boolean)
+    .join("");
+
+  const quickHtml = (tree.quick_groups || [])
+    .map((g) =>
+      renderFolder({
+        key: `quick:${g.id}`,
+        name: g.name,
+        color: g.color,
+        count: g.count,
+        questions: g.questions,
+      })
+    )
+    .filter(Boolean)
+    .join("");
+
+  const chapHtml = (tree.chapters || [])
+    .map((ch) =>
+      renderFolder({
+        key: `chap:${ch.name}`,
+        name: ch.name,
+        color: "#8D887D",
+        count: ch.count,
+        questions: ch.questions,
+      })
+    )
+    .filter(Boolean)
+    .join("");
+
+  const combined = `
+    ${
+      colsHtml
+        ? `<div class="tree-group-caption"><span>题库合集 / 模考卷</span><span>${(tree.collections || []).length}</span></div>${colsHtml}`
+        : ""
+    }
+    ${quickHtml ? `<div class="tree-group-caption"><span>快捷复习</span></div>${quickHtml}` : ""}
+    ${chapHtml ? `<div class="tree-group-caption"><span>按章节目录</span><span>${tree.total_questions || 0}题</span></div>${chapHtml}` : ""}
+  `.trim();
+
+  listEl.innerHTML = combined || `<div class="muted-text" style="padding:14px 8px;">未找到匹配的目录或题目</div>`;
+
+  listEl.querySelectorAll("[data-tree-folder]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.treeFolder;
+      if (state.treeDock.openFolders.has(key)) state.treeDock.openFolders.delete(key);
+      else state.treeDock.openFolders.add(key);
+      renderTreeDock();
+    });
+  });
+
+  listEl.querySelectorAll("[data-tree-qid]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const qid = Number(btn.dataset.treeQid);
+      if (!qid) return;
+      try {
+        const res = await apiJson(`/api/bank/questions/${qid}`);
+        const q = res.question;
+        if (!q) return;
+        const targetMode = state.mode === "solve" ? "solve" : "study";
+        await startNewSession({
+          mode: targetMode,
+          question_id: q.id,
+          title: q.title,
+          question_text: q.content,
+        });
+      } catch (err) {
+        showToast(`载入题目失败：${err.message}`, 3200);
+      }
+    });
+  });
+}
+
+/* ==================== Whole Exam Paper Import Modal ==================== */
+
+const IMPORT_CHAPTERS = [
+  "函数与导数",
+  "数列",
+  "三角函数与解三角形",
+  "平面向量与不等式",
+  "解析几何",
+  "概率与统计",
+  "立体几何与复数",
+  "综合练习",
+];
+
+function openImportPaperModal() {
+  state.importPaper.parsed = [];
+  $("#imp-paper-name").value = "";
+  $("#imp-paper-raw").value = "";
+  $("#imp-paper-images").value = "";
+  $("#imp-paper-file").value = "";
+  $("#imp-status").textContent = "支持自动识别题号、保留 (1)(2) 小问，并自动匹配文末或行内参考答案";
+  $("#imp-preview-section").classList.add("hidden");
+  $("#imp-parsed-list").innerHTML = "";
+  $("#btn-imp-commit").disabled = true;
+  $("#modal-import-paper").classList.remove("hidden");
+}
+
+function updateImportCommitState() {
+  const checkedCount = state.importPaper.parsed.filter((q) => q.checked && (q.content || "").trim()).length;
+  const ansCount = state.importPaper.parsed.filter((q) => q.checked && ((q.answer || "").trim() || (q.solution || "").trim())).length;
+  const summary = $("#imp-preview-summary");
+  if (summary) {
+    summary.textContent = `已拆出 ${state.importPaper.parsed.length} 道题（已选 ${checkedCount} 题 · 其中 ${ansCount} 题含答案/解析）`;
+  }
+  const btn = $("#btn-imp-commit");
+  if (btn) {
+    btn.disabled = checkedCount === 0;
+    btn.textContent = checkedCount > 0 ? `一键批量入库 ${checkedCount} 题并生成合集` : "一键批量入库并生成合集";
+  }
+}
+
+function renderImportParsedList() {
+  const listEl = $("#imp-parsed-list");
+  const secEl = $("#imp-preview-section");
+  if (!listEl || !secEl) return;
+
+  const items = state.importPaper.parsed;
+  if (!items.length) {
+    secEl.classList.add("hidden");
+    listEl.innerHTML = "";
+    updateImportCommitState();
+    return;
+  }
+
+  secEl.classList.remove("hidden");
+  listEl.innerHTML = items
+    .map(
+      (q, idx) => `
+      <div class="imp-q-card ${q.checked ? "" : "unchecked"}" data-imp-idx="${idx}">
+        <div class="imp-q-head">
+          <input type="checkbox" class="q-select-check" data-imp-chk="${idx}" ${q.checked ? "checked" : ""} />
+          <strong style="font-size:12px;color:var(--accent);">#${idx + 1}</strong>
+          <input type="text" class="imp-q-title-in" data-imp-title="${idx}" value="${escapeHtml(q.title)}" />
+          <select class="imp-q-chap-sel" data-imp-chap="${idx}">
+            ${IMPORT_CHAPTERS.map((ch) => `<option value="${ch}" ${q.chapter === ch ? "selected" : ""}>${ch}</option>`).join("")}
+          </select>
+          <button type="button" class="btn-ghost" data-imp-edit="${idx}" style="font-size:11.5px;padding:3px 7px;">${q.editing ? "完成编辑" : "✎ 编辑"}</button>
+          ${idx > 0 ? `<button type="button" class="btn-ghost" data-imp-merge="${idx}" style="font-size:11.5px;padding:3px 7px;" title="合并到上一题（修正大题被误拆）">↑ 合并到上一题</button>` : ""}
+          <button type="button" class="btn-ghost" data-imp-del="${idx}" style="font-size:11.5px;padding:3px 6px;color:var(--red);" title="移除此题">✕</button>
+        </div>
+
+        ${
+          q.editing
+            ? `<textarea class="imp-q-edit-area" data-imp-content="${idx}" placeholder="题干内容...">${escapeHtml(q.content)}</textarea>
+               <input type="text" class="imp-q-title-in" data-imp-ans="${idx}" value="${escapeHtml(q.answer || "")}" placeholder="参考答案（可选）" />`
+            : `<div class="imp-q-preview">${renderMarkdownMath(q.content)}</div>
+               ${
+                 q.answer || q.solution
+                   ? `<div class="muted-text" style="display:flex;gap:10px;flex-wrap:wrap;">
+                        ${q.answer ? `<span><strong>已匹配答案：</strong>${escapeHtml(q.answer.slice(0, 60))}</span>` : ""}
+                        ${q.solution ? `<span>含解析 (${q.solution.length} 字)</span>` : ""}
+                      </div>`
+                   : ""
+               }`
+        }
+      </div>
+    `
+    )
+    .join("");
+
+  listEl.querySelectorAll("[data-imp-chk]").forEach((el) => {
+    el.addEventListener("change", () => {
+      const idx = Number(el.dataset.impChk);
+      state.importPaper.parsed[idx].checked = el.checked;
+      el.closest(".imp-q-card")?.classList.toggle("unchecked", !el.checked);
+      updateImportCommitState();
+    });
+  });
+
+  listEl.querySelectorAll("[data-imp-title]").forEach((el) => {
+    el.addEventListener("input", () => {
+      state.importPaper.parsed[Number(el.dataset.impTitle)].title = el.value;
+    });
+  });
+
+  listEl.querySelectorAll("[data-imp-chap]").forEach((el) => {
+    el.addEventListener("change", () => {
+      state.importPaper.parsed[Number(el.dataset.impChap)].chapter = el.value;
+    });
+  });
+
+  listEl.querySelectorAll("[data-imp-content]").forEach((el) => {
+    el.addEventListener("input", () => {
+      state.importPaper.parsed[Number(el.dataset.impContent)].content = el.value;
+      updateImportCommitState();
+    });
+  });
+
+  listEl.querySelectorAll("[data-imp-ans]").forEach((el) => {
+    el.addEventListener("input", () => {
+      state.importPaper.parsed[Number(el.dataset.impAns)].answer = el.value;
+      updateImportCommitState();
+    });
+  });
+
+  listEl.querySelectorAll("[data-imp-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.impEdit);
+      state.importPaper.parsed[idx].editing = !state.importPaper.parsed[idx].editing;
+      renderImportParsedList();
+    });
+  });
+
+  listEl.querySelectorAll("[data-imp-merge]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.impMerge);
+      if (idx <= 0) return;
+      const cur = state.importPaper.parsed[idx];
+      const prev = state.importPaper.parsed[idx - 1];
+      prev.content = `${prev.content}\n${cur.content}`.trim();
+      if (!prev.answer && cur.answer) prev.answer = cur.answer;
+      if (cur.solution) prev.solution = `${prev.solution || ""}\n${cur.solution}`.trim();
+      state.importPaper.parsed.splice(idx, 1);
+      renderImportParsedList();
+      showToast("已合并到上一题");
+    });
+  });
+
+  listEl.querySelectorAll("[data-imp-del]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.importPaper.parsed.splice(Number(btn.dataset.impDel), 1);
+      renderImportParsedList();
+    });
+  });
+
+  updateImportCommitState();
+}
+
+async function parseImportedPaper(extraPayload = {}) {
+  const rawText = $("#imp-paper-raw").value.trim();
+  const paperName = $("#imp-paper-name").value.trim();
+  const statusEl = $("#imp-status");
+  if (!rawText && !extraPayload.file_base64) {
+    showToast("请先粘贴试卷文字、上传 Word/TXT 或多图 OCR 识别");
+    return;
+  }
+  if (statusEl) statusEl.textContent = "正在智能识别题号、章节与参考答案...";
+  try {
+    const res = await apiJson("/api/bank/parse-paper", {
+      method: "POST",
+      body: JSON.stringify({
+        text: rawText,
+        paper_name: paperName,
+        ...extraPayload,
+      }),
+    });
+    if (res.raw_text && !rawText) {
+      $("#imp-paper-raw").value = res.raw_text;
+    }
+    if (res.paper_name && !paperName) {
+      $("#imp-paper-name").value = res.paper_name;
+    }
+    state.importPaper.parsed = (res.questions || []).map((q) => ({
+      ...q,
+      checked: true,
+      editing: false,
+    }));
+    renderImportParsedList();
+    if (statusEl) {
+      statusEl.textContent = `拆题完成：共识别 ${state.importPaper.parsed.length} 道题（${res.answer_count || 0} 题自动匹配到答案/解析），可微调后一键入库`;
+    }
+    if (!state.importPaper.parsed.length) {
+      showToast("未能识别出题目，请检查文本格式", 3200);
+    }
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `拆题失败：${err.message}`;
+    showToast(err.message, 3600);
+  }
+}
+
+function initTreeDockAndImportListeners() {
+  // Collapsible right-side Tree Dock
+  $("#btn-collapse-tree-dock")?.addEventListener("click", () => setTreeDockCollapsed(true));
+  $("#tree-dock-rail")?.addEventListener("click", () => setTreeDockCollapsed(false));
+  $("#btn-dock-import-paper")?.addEventListener("click", openImportPaperModal);
+  $("#tree-dock-search")?.addEventListener("input", (e) => {
+    state.treeDock.search = e.target.value || "";
+    renderTreeDock();
+  });
+
+  // Whole Exam Paper Import Modal
+  $("#imp-color-picker")?.querySelectorAll(".swatch").forEach((sw) => {
+    sw.addEventListener("click", () => {
+      $("#imp-color-picker").querySelectorAll(".swatch").forEach((x) => x.classList.remove("active"));
+      sw.classList.add("active");
+      state.importPaper.color = sw.dataset.color;
+    });
+  });
+
+  $("#btn-imp-parse")?.addEventListener("click", () => parseImportedPaper());
+
+  // Multi-image OCR batch scan for whole paper
+  $("#imp-paper-images")?.addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files || []).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (!files.length || state.importPaper.ocrBusy) return;
+    state.importPaper.ocrBusy = true;
+    const statusEl = $("#imp-status");
+    const chunks = [];
+    const existing = $("#imp-paper-raw").value.trim();
+    if (existing) chunks.push(existing);
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        if (statusEl) {
+          statusEl.textContent = `正在调用本地 Xiaomi-OCR-0 识别第 ${i + 1} / ${files.length} 页（${files[i].name}）...`;
+        }
+        const dataUrl = await fileToDataUrl(files[i]);
+        const res = await apiJson("/api/ocr", {
+          method: "POST",
+          body: JSON.stringify({ image_data: dataUrl }),
+        });
+        if (res.text && res.text.trim()) {
+          chunks.push(res.text.trim());
+          $("#imp-paper-raw").value = chunks.join("\n\n");
+        }
+      }
+      if (!$("#imp-paper-name").value.trim() && files[0]?.name) {
+        const stem = files[0].name.replace(/\.[^.]+$/, "").replace(/[-_（(]?\d+[）)]?$/, "");
+        if (stem.length >= 2) $("#imp-paper-name").value = stem.slice(0, 32);
+      }
+      await parseImportedPaper();
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `多图识别失败：${err.message}`;
+      showToast(`多图 OCR 失败：${err.message}`, 3600);
+    } finally {
+      state.importPaper.ocrBusy = false;
+      e.target.value = "";
+    }
+  });
+
+  // Word (.docx) / TXT / MD file upload
+  $("#imp-paper-file")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const statusEl = $("#imp-status");
+    if (statusEl) statusEl.textContent = `正在解析文件「${file.name}」...`;
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      $("#imp-paper-raw").value = "";
+      await parseImportedPaper({ file_name: file.name, file_base64: dataUrl });
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `读取文件失败：${err.message}`;
+      showToast(err.message, 3600);
+    } finally {
+      e.target.value = "";
+    }
+  });
+
+  $("#btn-imp-toggle-all")?.addEventListener("click", () => {
+    const allChecked = state.importPaper.parsed.every((q) => q.checked);
+    state.importPaper.parsed.forEach((q) => { q.checked = !allChecked; });
+    renderImportParsedList();
+  });
+
+  $("#btn-imp-commit")?.addEventListener("click", async () => {
+    const colName = $("#imp-paper-name").value.trim() || "自定义导入试卷";
+    const selected = state.importPaper.parsed.filter((q) => q.checked && (q.content || "").trim());
+    if (!selected.length) {
+      showToast("请至少勾选 1 道题目");
+      return;
+    }
+    const btn = $("#btn-imp-commit");
+    btn.disabled = true;
+    btn.textContent = "正在批量入库...";
+    try {
+      const res = await apiJson("/api/bank/import-paper", {
+        method: "POST",
+        body: JSON.stringify({
+          collection_name: colName,
+          color: state.importPaper.color,
+          questions: selected,
+        }),
+      });
+      $("#modal-import-paper").classList.add("hidden");
+      if (res.tree) state.treeDock.data = res.tree;
+      if (res.collection?.id) {
+        state.treeDock.openFolders.add(`col:${res.collection.id}`);
+        state.treeDock.collapsed = false;
+      }
+      await loadBank();
+      renderWorkspace();
+      showToast(`已成功导入 ${res.imported_count} 道题到「${res.collection?.name || colName}」，右侧目录已更新！`, 4000);
+    } catch (err) {
+      showToast(`导入失败：${err.message}`, 3600);
+    } finally {
+      updateImportCommitState();
+    }
   });
 }
 

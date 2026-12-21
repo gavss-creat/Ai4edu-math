@@ -1,6 +1,7 @@
 """SQLite database layer for question bank, mistake tracking, and study sessions."""
 
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from typing import Any, Optional
@@ -540,3 +541,164 @@ def delete_session(sid: int) -> bool:
     with db_session() as conn:
         cur = conn.execute("DELETE FROM study_sessions WHERE id = ?", (sid,))
         return cur.rowcount > 0
+
+
+def list_bank_tree() -> dict[str, Any]:
+    """Return a lightweight tree structure of collections, quick groups, and chapters for the study/solve side dock."""
+    from paper_parser import clean_stem_snippet
+
+    with db_session() as conn:
+        col_rows = conn.execute(
+            """
+            SELECT c.id, c.name, c.description, c.color, c.is_system, c.created_at
+            FROM collections c
+            ORDER BY c.is_system ASC, c.id DESC
+            """
+        ).fetchall()
+
+        q_rows = conn.execute(
+            """
+            SELECT id, title, content, chapter, difficulty, mastery, mistake_count, is_starred
+            FROM questions
+            ORDER BY id ASC
+            """
+        ).fetchall()
+
+        link_rows = conn.execute(
+            """
+            SELECT collection_id, question_id
+            FROM question_collections
+            ORDER BY created_at ASC, question_id ASC
+            """
+        ).fetchall()
+
+    q_map: dict[int, dict[str, Any]] = {}
+    for r in q_rows:
+        q_map[r["id"]] = {
+            "id": r["id"],
+            "title": r["title"],
+            "snippet": clean_stem_snippet(r["content"], max_len=46),
+            "chapter": r["chapter"],
+            "difficulty": r["difficulty"],
+            "mastery": r["mastery"],
+            "mistake_count": r["mistake_count"],
+            "is_starred": bool(r["is_starred"]),
+        }
+
+    col_qids: dict[int, list[int]] = {}
+    for lr in link_rows:
+        col_qids.setdefault(lr["collection_id"], []).append(lr["question_id"])
+
+    collections_tree: list[dict[str, Any]] = []
+    for cr in col_rows:
+        items = [q_map[qid] for qid in col_qids.get(cr["id"], []) if qid in q_map]
+        collections_tree.append(
+            {
+                "id": cr["id"],
+                "name": cr["name"],
+                "description": cr["description"],
+                "color": cr["color"],
+                "is_system": bool(cr["is_system"]),
+                "count": len(items),
+                "questions": items,
+            }
+        )
+
+    all_items = list(q_map.values())
+    mistakes_items = [q for q in all_items if q["mistake_count"] > 0 or q["mastery"] == "wrong"]
+    starred_items = [q for q in all_items if q["is_starred"]]
+
+    chapters_map: dict[str, list[dict[str, Any]]] = {}
+    for q in all_items:
+        chapters_map.setdefault(q["chapter"], []).append(q)
+    chapters_tree = [
+        {"name": ch, "count": len(items), "questions": items}
+        for ch, items in sorted(chapters_map.items(), key=lambda kv: kv[0])
+    ]
+
+    return {
+        "total_questions": len(all_items),
+        "collections": collections_tree,
+        "quick_groups": [
+            {"id": "mistakes", "name": "高频错题本", "color": "#C1433A", "count": len(mistakes_items), "questions": mistakes_items},
+            {"id": "starred", "name": "我的收藏", "color": "#B76E1C", "count": len(starred_items), "questions": starred_items},
+        ],
+        "chapters": chapters_tree,
+    }
+
+
+def batch_import_paper(
+    collection_name: str,
+    questions: list[dict[str, Any]],
+    description: str = "",
+    color: str = "#D97757",
+    collection_id: Optional[int] = None,
+) -> dict[str, Any]:
+    """Batch-insert parsed exam paper questions into SQLite and link them to a custom collection."""
+    clean_name = (collection_name or "").strip()
+    if not clean_name and not collection_id:
+        raise ValueError("请输入整卷合集名称（例如：2024模考卷）")
+    if not questions:
+        raise ValueError("没有可导入的题目")
+
+    with db_session() as conn:
+        cid: Optional[int] = None
+        if collection_id is not None:
+            row = conn.execute("SELECT id FROM collections WHERE id = ?", (int(collection_id),)).fetchone()
+            if row:
+                cid = int(row["id"])
+        if cid is None:
+            row = conn.execute("SELECT id FROM collections WHERE name = ?", (clean_name,)).fetchone()
+            if row:
+                cid = int(row["id"])
+            else:
+                cur = conn.execute(
+                    "INSERT INTO collections (name, description, color, is_system) VALUES (?, ?, ?, 0)",
+                    (clean_name, (description or f"整卷导入 · 共 {len(questions)} 题").strip(), (color or "#D97757").strip()),
+                )
+                cid = int(cur.lastrowid)
+
+        created_ids: list[int] = []
+        for idx, q in enumerate(questions, start=1):
+            content = (q.get("content") or "").strip()
+            if not content:
+                continue
+            title = (q.get("title") or "").strip() or f"第{idx}题 · {content[:18]}"
+            kps = q.get("knowledge_points") or []
+            if isinstance(kps, str):
+                kps = [x.strip() for x in re.split(r"[,，]", kps) if x.strip()]
+            cur = conn.execute(
+                """
+                INSERT INTO questions (
+                    title, content, subject, chapter, knowledge_points, difficulty,
+                    answer, solution, hints_json, source, is_starred, mistake_count, error_tags, mastery
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '[]', 'todo')
+                """,
+                (
+                    title,
+                    content,
+                    q.get("subject", "高中数学"),
+                    q.get("chapter") or "综合练习",
+                    json.dumps(kps, ensure_ascii=False),
+                    max(1, min(5, int(q.get("difficulty", 3)))),
+                    (q.get("answer") or "").strip(),
+                    (q.get("solution") or "").strip(),
+                    json.dumps(q.get("hints") or [], ensure_ascii=False),
+                    (q.get("source") or clean_name or "整卷导入").strip(),
+                ),
+            )
+            qid = int(cur.lastrowid)
+            created_ids.append(qid)
+            conn.execute(
+                "INSERT OR IGNORE INTO question_collections (question_id, collection_id) VALUES (?, ?)",
+                (qid, cid),
+            )
+
+    all_cols = list_collections()
+    target_col = next((c for c in all_cols if c["id"] == cid), None)
+    return {
+        "collection": target_col,
+        "imported_count": len(created_ids),
+        "question_ids": created_ids,
+        "collections": all_cols,
+    }

@@ -25,6 +25,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from config import APP_HOST, APP_PORT, DATA_DIR, DB_PATH, FRONTEND_DIR, SYSTEM_RAM_GB, get_minicpm_model_path
 from db import (
+    batch_import_paper,
     create_collection,
     create_question,
     create_session,
@@ -35,6 +36,7 @@ from db import (
     get_session,
     get_settings,
     init_db,
+    list_bank_tree,
     list_collections,
     list_questions,
     list_sessions,
@@ -48,6 +50,7 @@ from db import (
 from engine_manager import engine_manager
 from llm_client import generate_variant_question, parse_grade_json, parse_variant_json, run_ocr, stream_chat
 from model_downloader import model_downloader
+from paper_parser import extract_text_from_docx_bytes, parse_exam_paper
 from prompts import (
     GRADE_SYSTEM_PROMPT,
     HINT_SYSTEM_PROMPTS,
@@ -263,6 +266,10 @@ class AI4EduHandler(BaseHTTPRequestHandler):
 
         if path == "/api/bank/collections":
             self._send_json({"collections": list_collections()})
+            return
+
+        if path == "/api/bank/tree":
+            self._send_json({"tree": list_bank_tree()})
             return
 
         if path == "/api/bank/questions":
@@ -494,6 +501,70 @@ class AI4EduHandler(BaseHTTPRequestHandler):
                 top_k=int(body.get("top_k", 3)),
             )
             self._send_json({"matches": matches})
+            return
+
+        if path == "/api/bank/parse-paper":
+            raw_text = (body.get("text") or "").strip()
+            paper_name = (body.get("paper_name") or "").strip()
+            file_name = (body.get("file_name") or "").strip()
+            file_b64 = (body.get("file_base64") or "").strip()
+
+            if file_b64 and not raw_text:
+                if "," in file_b64 and file_b64.startswith("data:"):
+                    file_b64 = file_b64.split(",", 1)[1]
+                try:
+                    raw_bytes = base64.b64decode(file_b64)
+                except Exception as exc:
+                    self._send_json({"error": f"文件解码失败：{exc}"}, 400)
+                    return
+
+                ext = Path(file_name).suffix.lower()
+                if ext == ".docx":
+                    try:
+                        raw_text = extract_text_from_docx_bytes(raw_bytes)
+                    except ValueError as exc:
+                        self._send_json({"error": str(exc)}, 400)
+                        return
+                elif ext in (".txt", ".md", ".tex", ".markdown"):
+                    for enc in ("utf-8-sig", "utf-8", "gb18030", "gbk"):
+                        try:
+                            raw_text = raw_bytes.decode(enc)
+                            break
+                        except UnicodeDecodeError:
+                            continue
+                    if not raw_text:
+                        raw_text = raw_bytes.decode("utf-8", errors="ignore")
+                else:
+                    self._send_json({"error": f"暂不支持直接解析 {ext or '未知'} 文件，请上传 .docx / .txt / .md 或选择多张试卷图片 OCR 导入"}, 400)
+                    return
+
+                if not paper_name and file_name:
+                    paper_name = Path(file_name).stem[:36]
+
+            if not raw_text.strip():
+                self._send_json({"error": "请先粘贴试卷文本、上传 Word/TXT 文件或拍照识别试卷"}, 400)
+                return
+
+            parsed = parse_exam_paper(raw_text, default_paper_name=paper_name)
+            parsed["raw_text"] = raw_text
+            self._send_json(parsed)
+            return
+
+        if path == "/api/bank/import-paper":
+            try:
+                col_id_raw = body.get("collection_id")
+                col_id = int(col_id_raw) if (col_id_raw is not None and str(col_id_raw).isdigit()) else None
+                res = batch_import_paper(
+                    collection_name=body.get("collection_name", ""),
+                    questions=body.get("questions") or [],
+                    description=body.get("description", ""),
+                    color=body.get("color", "#D97757"),
+                    collection_id=col_id,
+                )
+                res["tree"] = list_bank_tree()
+                self._send_json(res, 201)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, 400)
             return
 
         if path == "/api/bank/compose-paper":

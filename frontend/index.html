@@ -194,8 +194,37 @@
         </div>
       </header>
 
-      <!-- Content Mount -->
-      <main id="workspace-root" class="workspace-root"></main>
+      <!-- Content Mount + Collapsible Right Question-Bank Tree Dock (Study & Solve modes) -->
+      <div class="workspace-body">
+        <main id="workspace-root" class="workspace-root"></main>
+
+        <aside id="bank-tree-dock" class="bank-tree-dock no-print" aria-label="题库树状目录">
+          <div id="tree-dock-rail" class="tree-dock-rail hidden" title="展开右侧题库目录">
+            <span class="tree-rail-chevron">‹</span>
+            <span class="tree-rail-icon">▤</span>
+            <span class="tree-rail-label">题库目录</span>
+          </div>
+
+          <div id="tree-dock-inner" class="tree-dock-inner">
+            <div class="tree-dock-header">
+              <div class="tree-dock-title">
+                <span>▤</span>
+                <span>题库目录</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:4px;">
+                <button id="btn-dock-import-paper" class="btn-ghost" style="font-size:11.5px;padding:3px 7px;" title="整卷导入（支持多图 OCR / Word / 文本）">+ 整卷</button>
+                <button id="btn-collapse-tree-dock" class="icon-btn" style="width:26px;height:26px;font-size:13px;" title="折叠右侧目录">›</button>
+              </div>
+            </div>
+
+            <div class="tree-dock-search-wrap">
+              <input id="tree-dock-search" class="tree-dock-search" type="search" placeholder="筛选合集、模考卷或题干..." />
+            </div>
+
+            <div id="tree-dock-list" class="tree-dock-list"></div>
+          </div>
+        </aside>
+      </div>
     </div>
   </div>
 
@@ -336,6 +365,70 @@
       <div class="modal-footer">
         <button class="btn-ghost" data-close-modal="modal-assign-collections">取消</button>
         <button id="btn-save-assign-cols" class="btn-primary">保存归属</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Whole Exam Paper Import Modal -->
+  <div id="modal-import-paper" class="modal-backdrop hidden">
+    <div class="modal-card modal-xl">
+      <div class="modal-header">
+        <h3>整卷导入与智能拆题（生成自定义题库 / 模考卷合集）</h3>
+        <button class="icon-btn" data-close-modal="modal-import-paper">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>整卷 / 自定义题库名称（将显示在右侧树状目录）</label>
+            <input id="imp-paper-name" type="text" placeholder="例如：2024模考卷 / 导数题精练 / 期中冲刺卷" />
+          </div>
+          <div class="form-row">
+            <label>目录标签色</label>
+            <div id="imp-color-picker" class="color-swatches" style="padding-top:4px;">
+              <button type="button" class="swatch active" data-color="#D97757" style="background:#D97757"></button>
+              <button type="button" class="swatch" data-color="#3B6EA5" style="background:#3B6EA5"></button>
+              <button type="button" class="swatch" data-color="#2F7D57" style="background:#2F7D57"></button>
+              <button type="button" class="swatch" data-color="#8C569C" style="background:#8C569C"></button>
+              <button type="button" class="swatch" data-color="#C1433A" style="background:#C1433A"></button>
+              <button type="button" class="swatch" data-color="#B76E1C" style="background:#B76E1C"></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="imp-upload-bar">
+          <label class="file-chip">
+            <span>📷 多页试卷拍照 / 截图（支持一次多选，本地 OCR 拼接）</span>
+            <input type="file" id="imp-paper-images" accept="image/*" multiple />
+          </label>
+          <label class="file-chip">
+            <span>📄 导入 Word (.docx) / TXT / MD</span>
+            <input type="file" id="imp-paper-file" accept=".docx,.txt,.md,.tex,.markdown" />
+          </label>
+          <span id="imp-status" class="muted-text">支持自动识别题号、保留 (1)(2) 小问，并自动匹配文末或行内参考答案</span>
+        </div>
+
+        <div class="form-row">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <label>试卷全文（可先粘贴或经上方文件/多图 OCR 填入，再点右侧智能拆题）</label>
+            <button type="button" id="btn-imp-parse" class="btn-primary" style="padding:5px 13px;font-size:12.5px;">⚡ 智能拆分为单题</button>
+          </div>
+          <textarea id="imp-paper-raw" rows="6" placeholder="直接粘贴整张数学试卷文字 / Markdown / LaTeX（含 1. 2. 3. 题号及可选的「参考答案」部分）..."></textarea>
+        </div>
+
+        <div id="imp-preview-section" class="imp-preview-section hidden">
+          <div class="imp-preview-head">
+            <strong id="imp-preview-summary">已拆出 0 道题</strong>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button type="button" id="btn-imp-toggle-all" class="btn-ghost" style="font-size:12px;">全选 / 取消全选</button>
+              <span class="muted-text">若某道大题被拆成两段，可点「↑ 合并到上一题」</span>
+            </div>
+          </div>
+          <div id="imp-parsed-list" class="imp-parsed-list"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-ghost" data-close-modal="modal-import-paper">取消</button>
+        <button id="btn-imp-commit" class="btn-primary" disabled>一键批量入库并生成合集</button>
       </div>
     </div>
   </div>
