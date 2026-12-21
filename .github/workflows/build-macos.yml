@@ -1,0 +1,92 @@
+name: Build macOS Installer (.dmg)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to attach the .dmg installer"
+        required: false
+        default: "v0.2.0-win"
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout Ai4edu-math
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Rust (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            desktop/src-tauri/target/
+          key: mac-cargo-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            mac-cargo-
+
+      - name: Clone llama.cpp-omni & apply llama-server patch
+        run: |
+          mkdir -p engines
+          git clone https://github.com/tc-mb/llama.cpp-omni.git engines/llama.cpp-omni
+          git -C engines/llama.cpp-omni checkout 76819dd4b11132bc73cb0a5c0855571a6ea3999f
+          cp patches/llama-server/llama-server-main.cpp engines/llama.cpp-omni/tools/server/llama-server-main.cpp
+          cat patches/llama-server/CMakeLists.txt.append >> engines/llama.cpp-omni/tools/server/CMakeLists.txt
+
+      - name: Download Xiaomi-OCR-0 weights (~990 MB)
+        run: |
+          mkdir -p models/xiaomi-ocr-0
+          BASE="https://huggingface.co/richardyoung/Xiaomi-OCR-0-GGUF/resolve/main"
+          curl -fL --retry 5 --retry-delay 3 "$BASE/Xiaomi-OCR-0-Q8_0.gguf" -o models/xiaomi-ocr-0/Xiaomi-OCR-0-Q8_0.gguf
+          curl -fL --retry 5 --retry-delay 3 "$BASE/mmproj-Xiaomi-OCR-0-F16.gguf" -o models/xiaomi-ocr-0/mmproj-Xiaomi-OCR-0-F16.gguf
+          python3 -c '
+          for p in ("models/xiaomi-ocr-0/Xiaomi-OCR-0-Q8_0.gguf", "models/xiaomi-ocr-0/mmproj-Xiaomi-OCR-0-F16.gguf"):
+              with open(p, "rb") as f:
+                  m = f.read(4)
+              assert m == b"GGUF", f"Bad magic {m} in {p}"
+              print("Verified", p)
+          '
+
+      - name: Build macOS Standard Edition (.dmg via Tauri v2)
+        run: |
+          chmod +x scripts/build_tauri_app.sh scripts/install_katex_offline.sh scripts/install_mathlive_offline.sh
+          ./scripts/build_tauri_app.sh
+
+      - name: Upload macOS Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI4Edu-macOS-AppleSilicon-DMG
+          path: desktop/src-tauri/target/release/bundle/dmg/AI4Edu_0.1.0_aarch64.dmg
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish .dmg to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag || 'v0.2.0-win' }}"
+          DMG="desktop/src-tauri/target/release/bundle/dmg/AI4Edu_0.1.0_aarch64.dmg"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" --clobber
+          else
+            gh release create "$TAG" "$DMG" --title "AI4Edu $TAG (macOS + Windows)" --notes "AI4Edu macOS Apple Silicon + Windows x64 标准版（内置 Xiaomi-OCR-0，首次打开走魔搭国内直连下载 MiniCPM5-15B-LCO）。"
+          fi
