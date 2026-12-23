@@ -30,3 +30,6 @@ desktop/win-deps/
 desktop/src-tauri/target/
 desktop/src-tauri/resources/
 desktop/src-tauri/gen/
+
+# Local promo video renders & scratch assets (hosted via GitHub user-attachments)
+promo/
